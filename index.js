@@ -6,14 +6,13 @@ require("dotenv").config();
 const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 const stripe = require("stripe")(process.env.STRIPE_SECRET);
 
-const crypto = require("crypto")
-function generateTrackingId (){
+const crypto = require("crypto");
+function generateTrackingId() {
   const prefix = "PRCL";
-  const date = new Date().toISOString().slice(0,10).replace(/-/g, "");
-  const random = crypto.randomBytes(3).toString('hex').toUpperCase();
-  return `${prefix}-${date}-${random}`
+  const date = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const random = crypto.randomBytes(3).toString("hex").toUpperCase();
+  return `${prefix}-${date}-${random}`;
 }
-
 
 // middleWare
 app.use(cors());
@@ -97,9 +96,7 @@ async function run() {
         success_url: `${process.env.SITE_DOMAIN}/dashboard/payment-success?session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${process.env.SITE_DOMAIN}/dashboard/payment-cancelled`,
       });
-      console.log("pura session", session);
-      console.log("session er url", session.url);
-      console.log("session er object", { url: session.url });
+      
       res.send({ url: session.url });
     });
 
@@ -129,7 +126,7 @@ async function run() {
         success_url: `${process.env.SITE_DOMAIN}/dashboard/payment-success`,
         cancel_url: `${process.env.SITE_DOMAIN}/dashboard/payment-cancelled`,
       });
-      console.log(session.url);
+      
       res.send({ url: session.url });
     });
 
@@ -137,13 +134,27 @@ async function run() {
       const sessionId = req.query.session_id;
 
       const session = await stripe.checkout.sessions.retrieve(sessionId);
+
+      const transactionId = session.payment_intent;
+      const query = { transactionId: transactionId };
+      const paymentExist = await paymentCollection.findOne(query);
+      console.log("eta exist kore",paymentExist);
+      if (paymentExist) {
+        return res.send({
+          message: "already exist",
+          transactionId,
+          trackingId: paymentExist.trackingId,
+        });
+      }
+
+      const trackingId = generateTrackingId();
       if (session.payment_status === "paid") {
         const id = session.metadata.parcelId;
         const query = { _id: new ObjectId(id) };
         const update = {
           $set: {
             paymentStatus: "paid",
-            trackingId:generateTrackingId()
+            trackingId: trackingId,
           },
         };
         const result = await parcelCollection.updateOne(query, update);
@@ -155,8 +166,8 @@ async function run() {
           parcelName: session.metadata.parcelName,
           transactionId: session.payment_intent,
           paymentStatus: session.payment_status,
-          paidAt:new Date()
-         
+          trackingId: trackingId,
+          paidAt: new Date(),
         };
 
         if (session.payment_status === "paid") {
@@ -164,7 +175,9 @@ async function run() {
           res.send({
             success: true,
             modifyParcel: result,
-            paymentInfo: result,
+            trackingId: trackingId,
+            transactionId: session.payment_intent,
+            paymentInfo: resultPayment,
           });
         }
       }
